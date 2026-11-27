@@ -153,6 +153,7 @@ html body,html body button,html body input,html body select,html body textarea,h
 .campus-switch>button[aria-pressed=true]{background:#000066;border-color:#000066;color:#fff}
 .campus-switch>small{font-size:11px;color:#69656f;margin-left:auto}
 .display-board.fitted-display.porcelain-display .display-brand{max-width:min(27cqw,420px)}
+.display-board.fitted-display.porcelain-display{grid-template-rows:minmax(0,1.15fr) minmax(0,8.6fr) minmax(0,.25fr)}
 .display-board.fitted-display.porcelain-display .display-brand .campus-logo{height:100%;max-height:100%}
 .display-board.fitted-display.porcelain-display .opening-lab h3{font-size:clamp(20px,calc(var(--u)*1.95),39px)}
 .display-board.fitted-display.porcelain-display .tomorrow-hours .opening-lab h3{font-size:clamp(18px,calc(var(--u)*1.65),33px)}
