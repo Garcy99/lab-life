@@ -1,5 +1,12 @@
-export const LABS = ['FAB LAB', 'FASHION LAB', 'BUILDING TECH LAB'] as const;
+export const SEGOVIA_LABS = ['FAB LAB', 'FASHION LAB', 'BUILDING TECH LAB'] as const;
+export const MADRID_LABS = ['MADRID FAB LAB', 'MADRID FASHION LAB'] as const;
+export const LABS = [...SEGOVIA_LABS,...MADRID_LABS] as const;
 export type Lab = typeof LABS[number];
+export type Campus='Segovia'|'Madrid';
+export const campusLabs=(campus:Campus):Lab[]=>campus==='Madrid'?[...MADRID_LABS]:[...SEGOVIA_LABS];
+export const labCampus=(lab:Lab):Campus=>lab.startsWith('MADRID ')?'Madrid':'Segovia';
+export const labType=(lab:Lab)=>lab.replace(/^MADRID /,'') as typeof SEGOVIA_LABS[number];
+export const labLabel=(lab:Lab)=>labName(lab)+' · '+labCampus(lab);
 export type Hours = { open: string; close: string; enabled: boolean };
 export const PROGRAMMES = ['BAS','BID','BIFD'] as const;
 export type Programme=typeof PROGRAMMES[number];
@@ -8,14 +15,14 @@ export type Closure = { id: string; title: string; start: string; end: string; l
 export type HourAdjustment=Pick<Closure,'start'|'end'|'labs'>;
 export type Poster = { id: string; title: string; subtitle: string; body: string; image: string; start: string; end: string; enabled: boolean; labs?: Lab[] };
 export type Appearance = {buttonRadius:number;accent:'sky'|'navy';posterTone:'ice'|'navy';font:'sans'|'editorial'|'montserrat';tagline:string;logo:string;closureColor?:string;closedDayColor?:string};
-export const DEFAULT_APPEARANCE:Appearance={buttonRadius:12,accent:'navy',posterTone:'ice',font:'sans',tagline:'SPACE TO CREATE. ROOM TO GROW.',logo:'',closureColor:'#FDE8E7',closedDayColor:'#EEEEEE'};
+export const DEFAULT_APPEARANCE:Appearance={buttonRadius:12,accent:'navy',posterTone:'ice',font:'montserrat',tagline:'SPACE TO CREATE. ROOM TO GROW.',logo:'',closureColor:'#FDE8E7',closedDayColor:'#EEEEEE'};
 export type ScreenSettings={logo?:string;splitProgrammes?:boolean;programmes?:Programme[];labs:Lab[];layout:'balanced'|'information'|'poster';showSubmissions:boolean;showClosures:boolean;showCalendar:boolean;showLabStatus:boolean;textScale:'normal'|'large';rotation:number};
 export type ScreenProfile={id:string;name:string;settings:ScreenSettings;enabled:boolean;lastSeen:string|null};
-export const DEFAULT_SCREEN:ScreenSettings={labs:[...LABS],layout:'balanced',showSubmissions:true,showClosures:true,showCalendar:true,showLabStatus:true,textScale:'normal',rotation:15};
+export const DEFAULT_SCREEN:ScreenSettings={labs:[...SEGOVIA_LABS],layout:'balanced',showSubmissions:true,showClosures:true,showCalendar:true,showLabStatus:true,textScale:'normal',rotation:15};
 export type Content = { version: 2; campus: string; timezone: string; rotation: number; defaults: {due: string; close: string; reopen: string}; hours: Record<Lab, Hours[]>; submissions: Submission[]; closures: Closure[]; posters: Poster[];hourAdjustments?:HourAdjustment[];appearance?:Appearance };
 export type Snapshot = {id: string; content: Content; revision: number; updatedAt: string; owner?: boolean; email?: string;screen?:ScreenProfile};
 export function validateScreenSettings(value:unknown):ScreenSettings {const s=structuredClone(value) as ScreenSettings;if(!s||!Array.isArray(s.labs)||!s.labs.length||!s.labs.every(l=>LABS.includes(l))||new Set(s.labs).size!==s.labs.length||!['balanced','information','poster'].includes(s.layout)||!['normal','large'].includes(s.textScale)||!Number.isInteger(s.rotation)||s.rotation<8||s.rotation>120||!['showSubmissions','showClosures','showCalendar','showLabStatus'].every(k=>typeof s[k as keyof ScreenSettings]==='boolean'))throw Error('Choose valid labs, layout, visibility and poster timing.');if(s.logo!==undefined&&(typeof s.logo!=='string'||!/^([a-zA-Z0-9-]+\.(png|jpeg|webp))?$/.test(s.logo)))throw Error('Choose a valid screen logo.');if(s.splitProgrammes!==undefined&&typeof s.splitProgrammes!=='boolean')throw Error('Choose a valid submission layout.');if(s.programmes!==undefined&&(!Array.isArray(s.programmes)||!s.programmes.length||s.programmes.some(p=>!PROGRAMMES.includes(p))||new Set(s.programmes).size!==s.programmes.length))throw Error('Choose at least one valid programme.');if(s.layout==='information'&&!s.showSubmissions&&!s.showClosures&&!s.showCalendar&&!s.showLabStatus)throw Error('Enable at least one information section.');return s}
-export function filterForScreen(content:Content,s:ScreenSettings):Content {const c=structuredClone(content);const relevant=(e:{labs?:Lab[]})=>!e.labs?.length||e.labs.some(l=>s.labs.includes(l));c.submissions=(s.showSubmissions||s.showCalendar)?c.submissions.filter(e=>relevant(e)&&(!submissionProgramme(e)||screenProgrammes(s).includes(submissionProgramme(e)!))):[];c.closures=s.showClosures||s.showLabStatus||s.showCalendar?c.closures.filter(e=>e.labs.some(l=>s.labs.includes(l))).map(e=>({...e,labs:e.labs.filter(l=>s.labs.includes(l))})):[];if(c.hourAdjustments)c.hourAdjustments=c.hourAdjustments.filter(e=>e.labs.some(l=>s.labs.includes(l))).map(e=>({...e,labs:e.labs.filter(l=>s.labs.includes(l))}));c.posters=c.posters.filter(relevant);if(s.logo)c.appearance={...DEFAULT_APPEARANCE,...c.appearance,logo:s.logo};c.rotation=s.rotation;return c}
+export function filterForScreen(content:Content,s:ScreenSettings):Content {const c=structuredClone(content);const relevant=(e:{labs?:Lab[]})=>(e.labs?.length?e.labs:SEGOVIA_LABS).some(l=>s.labs.includes(l));c.submissions=(s.showSubmissions||s.showCalendar)?c.submissions.filter(e=>relevant(e)&&(!submissionProgramme(e)||screenProgrammes(s).includes(submissionProgramme(e)!))):[];c.closures=s.showClosures||s.showLabStatus||s.showCalendar?c.closures.filter(e=>e.labs.some(l=>s.labs.includes(l))).map(e=>({...e,labs:e.labs.filter(l=>s.labs.includes(l))})):[];if(c.hourAdjustments)c.hourAdjustments=c.hourAdjustments.filter(e=>e.labs.some(l=>s.labs.includes(l))).map(e=>({...e,labs:e.labs.filter(l=>s.labs.includes(l))}));c.posters=c.posters.filter(relevant);if(s.logo)c.appearance={...DEFAULT_APPEARANCE,...c.appearance,logo:s.logo};c.rotation=s.rotation;return c}
 export function localParts(now = new Date(), timezone = 'Europe/Madrid') {
   const p = new Intl.DateTimeFormat('en-CA', {timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
   const v=(s:string)=>p.find(x=>x.type===s)?.value||'';
@@ -48,11 +55,14 @@ export function labStatus(lab:Lab,c:Content,now=Date.now()) {
 export const activePosters=(c:Content,now=Date.now())=>c.posters.filter(p=>p.enabled&&(!p.start||instant(p.start,c.timezone)<=now)&&(!p.end||instant(p.end,c.timezone)>now));
 export function sampleContent():Content {
   const date=localParts().date;const rel=(n:number)=>{const d=new Date(date+'T12:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
-  const hours=Object.fromEntries(LABS.map(l=>[l,Array.from({length:7},(_,i)=>({enabled:i<5,open:'09:00',close:l==='FASHION LAB'?'19:00':'18:00'}))])) as Content['hours'];
+  const hours=Object.fromEntries(LABS.map(l=>[l,Array.from({length:7},(_,i)=>({enabled:i<5,open:'09:00',close:labType(l)==='FASHION LAB'?'19:00':'18:00'}))])) as Content['hours'];
   return {version:2,campus:'IE University · Creative Labs',timezone:'Europe/Madrid',rotation:15,defaults:{due:'23:59',close:'00:00',reopen:'09:00'},hours,submissions:[{id:crypto.randomUUID(),title:'Wearable Futures',date:rel(5),time:'',type:'FINAL',course:'Fashion Design',completed:false,description:'Sample submission — replace with your actual deadline.'},{id:crypto.randomUUID(),title:'Objects for Tomorrow',date:rel(9),time:'',type:'PARTIAL',course:'Product Design',completed:false,description:''},{id:crypto.randomUUID(),title:'Space / Place',date:rel(14),time:'',type:'FINAL',course:'Architecture',completed:false,description:''}],closures:[{id:crypto.randomUUID(),title:'Equipment maintenance',start:rel(7)+'T09:00',end:rel(9)+'T09:00',labs:['FAB LAB'],description:'Sample closure — replace with your actual schedule.'}],posters:[{id:crypto.randomUUID(),title:'Make something\nthat matters.',subtitle:'YOUR NEXT IDEA STARTS HERE',body:'Tools. Materials. Possibilities.\nDiscover your Creative Labs.',image:'',start:'',end:'',enabled:true}]};
 }
 export function validateContent(v:unknown):Content {
   const c=structuredClone(v) as Content;
+  // Older backups predate campus separation. Keep their content in Segovia,
+  // and make independent copies of the weekly schedules for Madrid.
+  if(c?.hours)for(const lab of MADRID_LABS)if(!c.hours[lab]&&c.hours[labType(lab)])c.hours[lab]=structuredClone(c.hours[labType(lab)]);
   const str=(x:unknown,n=200)=>typeof x==='string'&&x.length<=n;
   const time=(x:unknown)=>typeof x==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x);
   const date=(x:unknown)=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&new Date(x+'T12:00Z').toISOString().slice(0,10)===x;
@@ -85,10 +95,10 @@ export function openingWindows(lab:Lab,c:Content,date:string):Hours[]{
  return windows.map(([a,b])=>({enabled:true,open:time(a),close:time(b)}));
 }
 
-export const labName=(lab:Lab)=>({'FAB LAB':'FabLab','FASHION LAB':'Fashion Lab','BUILDING TECH LAB':'Building Tech Lab'}[lab]);
+export const labName=(lab:Lab)=>({'FAB LAB':'FabLab','FASHION LAB':'Fashion Lab','BUILDING TECH LAB':'Building Tech Lab'}[labType(lab)]);
 export function submissionProgramme(s:Submission):Programme|undefined{if(s.programme)return s.programme;const course=s.course.toUpperCase().replace(/[^A-Z0-9]/g,'');if(course.includes('BIFD'))return 'BIFD';if(course.includes('BID'))return 'BID';if(course.includes('BAS'))return 'BAS';return undefined}
-export function screenProgrammes(s:ScreenSettings):Programme[]{return s.programmes||PROGRAMMES.filter(p=>p==='BIFD'?s.labs.includes('FASHION LAB'):s.labs.some(l=>l!=='FASHION LAB'))}
-export const splitSubmissions=(s:ScreenSettings)=>s.splitProgrammes??(s.labs.length===1&&s.labs[0]==='FAB LAB');
+export function screenProgrammes(s:ScreenSettings):Programme[]{return s.programmes||PROGRAMMES.filter(p=>p==='BIFD'?s.labs.some(l=>labType(l)==='FASHION LAB'):s.labs.some(l=>labType(l)!=='FASHION LAB'))}
+export const splitSubmissions=(s:ScreenSettings)=>s.splitProgrammes??(s.labs.length===1&&labType(s.labs[0])==='FAB LAB');
 export const displayDate=(date:string)=>date.split('-').reverse().join('/');
 
 // Day deadlines survive until local midnight; hourly closures expire at their
@@ -135,4 +145,3 @@ export function closureKind(e:Closure,c:Content):'full'|'partial'{
  }
  return scheduled?'full':'partial';
 }
-

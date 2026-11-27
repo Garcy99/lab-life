@@ -144,3 +144,20 @@
 .display-board.fitted-display.porcelain-display.layout-balanced .closure-dates>div>b{font-size:clamp(16px,calc(var(--u)*1.6),30px)}
 .display-board.fitted-display.porcelain-display .poster-panel.has-image .poster-slide>.poster-image{height:calc(100% - 28px);max-height:calc(100% - 28px)}
 .display-board.fitted-display.porcelain-display .poster-panel.has-image .poster-footer{position:absolute;bottom:0;left:0;right:0;height:28px;padding:6px 12px;background:#fff;color:#141414;align-items:center}
+
+/* One locally hosted typeface throughout displays and the control room. */
+html body,html body button,html body input,html body select,html body textarea,html body h1,html body h2,html body h3,html body .poster-symbol{font-family:Montserrat,Arial,sans-serif!important}
+.campus-switch{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:18px 0 24px;padding:16px 20px;background:#f3f3f6;border-radius:18px}
+.campus-switch>span{font-size:10px;letter-spacing:1px;margin-right:8px}
+.campus-switch>button{padding:10px 20px;background:#fff;border:1px solid #ddd;border-radius:12px;font-size:13px}
+.campus-switch>button[aria-pressed=true]{background:#000066;border-color:#000066;color:#fff}
+.campus-switch>small{font-size:11px;color:#69656f;margin-left:auto}
+.display-board.fitted-display.porcelain-display .display-brand{max-width:min(27cqw,420px)}
+.display-board.fitted-display.porcelain-display .display-brand .campus-logo{height:100%;max-height:100%}
+.display-board.fitted-display.porcelain-display .opening-lab h3{font-size:clamp(20px,calc(var(--u)*1.95),39px)}
+.display-board.fitted-display.porcelain-display .tomorrow-hours .opening-lab h3{font-size:clamp(18px,calc(var(--u)*1.65),33px)}
+.display-board.fitted-display.porcelain-display.layout-balanced .opening-lab{grid-template-columns:minmax(0,1.1fr) minmax(0,2fr)}
+.display-board.fitted-display.porcelain-display.layout-balanced .opening-lab h3{font-size:clamp(18px,calc(var(--u)*1.8),36px)}
+.display-board.fitted-display.porcelain-display.layout-balanced .tomorrow-hours .opening-lab h3{font-size:clamp(16px,calc(var(--u)*1.5),30px)}
+.display-board.fitted-display.porcelain-display[data-labs='2'] .opening-lab h3,.display-board.fitted-display.porcelain-display[data-labs='3'] .opening-lab h3{font-size:clamp(12px,calc(var(--u)*1.2),24px)}
+.display-board.fitted-display.porcelain-display .poster-panel.has-image .poster-footer{justify-content:flex-end}

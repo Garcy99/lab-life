@@ -145,6 +145,22 @@ async function main(){
  await call('display','POST',{token:'owner',body:{id}});
  await call('display?board='+id,'GET',{token:legacy,expected:403});
  await call('screens','DELETE',{token:'owner',body:{id,screen}});await call(displayRoute,'GET',{token:screenToken,expected:403});
+ // Campus-scoped display and media authorization run through the real handler.
+ const campusContent=tables.ll_boards[0].content;
+ campusContent.posters.push({id:'madrid-poster',title:'Madrid only',subtitle:'',body:'',image:'madrid.png',start:'',end:'',enabled:true,labs:['MADRID FAB LAB']});
+ campusContent.submissions.push({id:'madrid-submission',title:'Madrid deadline',date:fixtureDay,time:'',type:'FINAL',course:'',completed:false,description:'',labs:['MADRID FAB LAB']});
+ campusContent.closures.push({id:'madrid-closure',title:'Madrid closure',start:fixtureDay+'T12:00',end:fixtureDay+'T13:00',description:'',labs:['MADRID FAB LAB']});
+ const madridCreated=await(await call('screens','POST',{token:'owner',body:{id,name:'FabLab Madrid',settings:{...settings,labs:['MADRID FAB LAB']}}})).json();
+ const madridRoute=`display?board=${id}&screen=${madridCreated.screen.id}`;
+ const madridShown=await(await call(madridRoute,'GET',{token:madridCreated.token})).json();
+ eq(madridShown.content.posters.map(p=>p.id),['madrid-poster']);
+ eq(madridShown.content.submissions.map(p=>p.id),['madrid-submission']);
+ eq(madridShown.content.closures.map(p=>p.id),['madrid-closure']);
+ files.set(id+'/madrid.png',new Blob(['image'],{type:'image/png'}));
+ await call(`media?board=${id}&screen=${madridCreated.screen.id}&image=madrid.png`,'GET',{token:madridCreated.token});
+ await call(`media?board=${id}&screen=${madridCreated.screen.id}&image=fab.png`,'GET',{token:madridCreated.token,expected:403});
+ await call(madridRoute,'GET',{token:screenToken,expected:403});
+ await call('screens','DELETE',{token:'owner',body:{id,screen:madridCreated.screen.id}});
  // Atomic WHERE revision: exactly one publisher can advance a shared revision.
  const attempts=await Promise.all([call('board','PUT',{token:'member',body:{id,revision:2,content}}),call('board','PUT',{token:'member',body:{id,revision:2,content},expected:409})]);eq(attempts.map(r=>r.status),[200,409]);
  const memberId=tables.ll_members[0].id;await call('team','DELETE',{token:'owner',body:{id,member:memberId}});await call('board','GET',{token:'member',expected:403});
@@ -162,4 +178,3 @@ async function main(){
  console.log(`PASS: ${checks} Edge API assertions: verified identities, owner/editor authorization, invitations, CORS, revisions, scoped tokens/media, revocation and import IDs.`);
 }
 main().catch(error=>{console.error(error);process.exitCode=1});
-
