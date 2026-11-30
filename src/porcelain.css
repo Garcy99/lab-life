@@ -162,3 +162,8 @@ html body,html body button,html body input,html body select,html body textarea,h
 .display-board.fitted-display.porcelain-display.layout-balanced .tomorrow-hours .opening-lab h3{font-size:clamp(16px,calc(var(--u)*1.5),30px)}
 .display-board.fitted-display.porcelain-display[data-labs='2'] .opening-lab h3,.display-board.fitted-display.porcelain-display[data-labs='3'] .opening-lab h3{font-size:clamp(12px,calc(var(--u)*1.2),24px)}
 .display-board.fitted-display.porcelain-display .poster-panel.has-image .poster-footer{justify-content:flex-end}
+
+/* Today is a word, so fit it to its own grid column rather than the viewport.
+   Keep this after the balanced layout's rule for numeric countdowns. */
+.display-board.fitted-display.porcelain-display .programme-panel .countdown-figure.due-today{container-type:inline-size;width:100%}
+.display-board.fitted-display.porcelain-display .programme-panel .countdown-figure.due-today strong{font-size:min(36px,30cqw);line-height:1.15;letter-spacing:0;white-space:nowrap}
