@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {mergeDraft} from '../src/merge-draft.ts';
 import {LABS,SEGOVIA_LABS,MADRID_LABS,campusLabs,labLabel,sampleContent,filterForScreen,DEFAULT_SCREEN,validateContent,openingWindows,pruneExpired,screenProgrammes,splitSubmissions} from '../src/model.ts';
 assert.equal(LABS.length,5);
 assert.equal(campusLabs('Madrid').length,2);
@@ -29,3 +30,18 @@ const restored=validateContent(old);assert.deepEqual(restored.hours['MADRID FAB 
 restored.hours['MADRID FAB LAB'][0].open='10:00';assert.equal(restored.hours['FAB LAB'][0].open,'09:00');
 assert.deepEqual(DEFAULT_SCREEN.labs,[...SEGOVIA_LABS]);
 console.log('PASS: five campus labs, independent schedules, deadline/poster/closure/adjustment isolation, Madrid programmes, legacy backup compatibility.');
+
+const draft = structuredClone(c);
+draft.posters[0].image = 'updated-segovia.png';
+const latest = structuredClone(c);
+latest.posters[1].image = 'updated-madrid.png';
+latest.hours['FAB LAB'][0].open = '10:00';
+const merged = mergeDraft(c, draft, latest);
+assert.deepEqual(merged.posters.map(p => p.image), ['updated-segovia.png', 'updated-madrid.png']);
+assert.equal(merged.hours['FAB LAB'][0].open, '10:00');
+latest.posters[0].image = 'another-segovia.png';
+assert.equal(mergeDraft(c, draft, latest), null);
+latest.posters.shift();
+assert.equal(mergeDraft(c, draft, latest), null);
+console.log('PASS: a stale poster draft can publish alongside independent changes but cannot overwrite a concurrent replacement or deletion.');
+
