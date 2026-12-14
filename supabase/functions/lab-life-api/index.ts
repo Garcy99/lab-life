@@ -19,7 +19,25 @@ function validate<T>(fn:()=>T):T{try{return fn()}catch(e){throw new ApiError(e i
 
 // Injection is used by the real-handler regression suite; production supplies
 // a server-only administrative client and never returns its credentials.
-export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-life',ownerEmail=''){
+export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-life',ownerEmail='',screenLinkSecret=''){
+ const encoder = new TextEncoder();
+ let signingKey: Promise<CryptoKey> | undefined;
+ function screenLinkKey() {
+  return signingKey ??= crypto.subtle.importKey('raw', encoder.encode(screenLinkSecret), {name:'HMAC', hash:'SHA-256'}, false, ['sign','verify']);
+ }
+ // Binding the signature to the stored hash preserves legacy links and allows
+ // both versions to be invalidated if the screen's original token is rotated.
+ const screenLinkMessage = (s: Screen) => encoder.encode(JSON.stringify(['lab-life/screen-link/v1', s.board_id, s.id, s.token_hash]));
+ async function sharedScreenToken(s: Screen) {
+  const signature = await crypto.subtle.sign('HMAC', await screenLinkKey(), screenLinkMessage(s));
+  return Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2,'0')).join('');
+ }
+ async function matchesScreenToken(s: Screen, token: string, digest: string) {
+  if (s.token_hash === digest) return true;
+  if (!screenLinkSecret) return false;
+  const signature = Uint8Array.from(token.match(/../g)!, pair => parseInt(pair,16));
+  return crypto.subtle.verify('HMAC', await screenLinkKey(), signature, screenLinkMessage(s));
+ }
  const configuredOwner=ownerEmail.trim().toLowerCase();
  const front=new URL(frontend),allowedOrigin=front.origin,base=frontend.replace(/\/$/,'');
  const headers={'Access-Control-Allow-Origin':allowedOrigin,'Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'GET,POST,PUT,DELETE,OPTIONS','Access-Control-Max-Age':'600','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Vary':'Origin'};
@@ -51,7 +69,7 @@ export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-
   return {board:checked<Board>(inserted),user:u};
  }
  async function display(id:string,token:string,screenId:string|null){if(!/^[a-f0-9]{64}$/.test(token))throw new ApiError('FORBIDDEN',403);const board=await boardById(id),digest=await hash(token);if(!screenId){if(board.display_hash!==digest)throw new ApiError('FORBIDDEN',403);return {board,screen:null as Screen|null}}
-  const screen=checked<Screen|null>(await admin.from('ll_screens').select('*').eq('id',screenId).eq('board_id',id).maybeSingle());if(!screen||!screen.enabled||screen.token_hash!==digest)throw new ApiError('FORBIDDEN',403);
+  const screen=checked<Screen|null>(await admin.from('ll_screens').select('*').eq('id',screenId).eq('board_id',id).maybeSingle());if(!screen||!screen.enabled||!await matchesScreenToken(screen,token,digest))throw new ApiError('FORBIDDEN',403);
   if(!screen.last_seen||Date.now()-Date.parse(screen.last_seen)>=60000){screen.last_seen=new Date().toISOString();checked(await admin.from('ll_screens').update({last_seen:screen.last_seen}).eq('id',screen.id).eq('board_id',id))}
   return {board,screen};
  }
@@ -67,7 +85,14 @@ export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-
    if(route==='board'&&req.method==='PUT'){const input=await jsonBody(req),{board}=await authorize(req,input.id);if(!Number.isSafeInteger(input.revision)||input.revision<1||input.revision>=2147483647)throw new ApiError('Invalid revision.');const content=validate(()=>pruneExpired(validateContent(input.content))),updated_at=new Date().toISOString();const rows=checked<Board[]>(await admin.from('ll_boards').update({content,updated_at,revision:input.revision+1}).eq('id',board.id).eq('revision',input.revision).select('*'));if(!rows.length)throw new ApiError('Someone else published changes. Reload the latest content before saving.',409);return json(snapshot(rows[0]))}
    if(route==='display'&&req.method==='GET'){const {board,screen}=await display(id,bearer(req),screenId);return json(screen?{...snapshot(board),content:filterForScreen(board.content,screen.settings),screen:profile(screen)}:snapshot(board))}
    if(route==='display'&&req.method==='POST'){const input=await jsonBody(req),{board,user:u}=await authorize(req,input.id);if(!u.owner)throw new ApiError('FORBIDDEN',403);const token=randomToken();checked(await admin.from('ll_boards').update({display_hash:await hash(token)}).eq('id',board.id));return json({token})}
-   if(route==='screens'&&req.method==='GET'){await authorize(req,id);const screens=checked<Screen[]>(await admin.from('ll_screens').select('*').eq('board_id',id).order('name'));return json(screens.map(profile))}
+   if(route==='screens'&&req.method==='GET'){
+    await authorize(req,id);
+    const screens=checked<Screen[]>(await admin.from('ll_screens').select('*').eq('board_id',id).order('name'));
+    return json(await Promise.all(screens.map(async screen => ({
+     ...profile(screen),
+     displayToken: screenLinkSecret ? await sharedScreenToken(screen) : undefined
+    }))));
+   }
    if(route==='screens'&&req.method!=='GET'){const input=await jsonBody(req),boardId=input.board||input.id,{user:u}=await authorize(req,boardId);if(req.method==='POST'){if(!u.owner)throw new ApiError('FORBIDDEN',403);const name=text(input.name),settings=validate(()=>validateScreenSettings(input.settings)),token=randomToken(),row={id:crypto.randomUUID(),board_id:boardId,name,settings,token_hash:await hash(token),enabled:true,last_seen:null};checked(await admin.from('ll_screens').insert(row));return json({screen:profile(row),token})}
     if(req.method==='DELETE'){if(!u.owner)throw new ApiError('FORBIDDEN',403);checked(await admin.from('ll_screens').delete().eq('id',input.screen).eq('board_id',boardId));return json({ok:true})}
     if(req.method==='PUT'){const found=checked<Screen|null>(await admin.from('ll_screens').select('*').eq('id',input.screen).eq('board_id',boardId).maybeSingle());if(!found)throw new ApiError('NOT_FOUND',404);const name=text(input.name),settings=validate(()=>validateScreenSettings(input.settings));if(typeof input.enabled!=='boolean')throw new ApiError('Choose whether the screen is enabled.');const row=checked<Screen>(await admin.from('ll_screens').update({name,settings,enabled:input.enabled}).eq('id',found.id).eq('board_id',boardId).select('*').single());return json({screen:profile(row)})}
@@ -86,5 +111,5 @@ export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-
 const rawSecrets=JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS')||'{}');
 const secret=rawSecrets.default||Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 const admin=createClient(Deno.env.get('SUPABASE_URL')!,secret,{auth:{persistSession:false,autoRefreshToken:false}});
-Deno.serve(createHandler(admin,Deno.env.get('LAB_FRONTEND_ORIGIN')||'https://garcy99.github.io/lab-life',Deno.env.get('LAB_OWNER_EMAIL')||''));
+Deno.serve(createHandler(admin,Deno.env.get('LAB_FRONTEND_ORIGIN')||'https://garcy99.github.io/lab-life',Deno.env.get('LAB_OWNER_EMAIL')||'',Deno.env.get('LAB_SCREEN_LINK_SECRET')||secret));
 

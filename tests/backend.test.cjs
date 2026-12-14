@@ -65,7 +65,7 @@ function load(filename){
 }
 const api=load(path.join(root,'supabase/functions/lab-life-api/index.ts'));
 const model=load(path.join(root,'supabase/functions/_shared/model.ts'));
-const handler=api.createHandler(admin,undefined,'owner@example.org');
+const handler=api.createHandler(admin,undefined,'owner@example.org','test-screen-signing-key');
 const origin='https://garcy99.github.io';let checks=0;
 function eq(actual,expected,message){assert.deepEqual(actual,expected,message);checks++}
 async function call(route,method='GET',{token,body,form,origin:givenOrigin=origin,expected=200,extraHeaders={}}={}){
@@ -117,6 +117,17 @@ async function main(){
  await call('screens','POST',{token:'member',body:{id,name:'Forbidden',settings},expected:403});
  await call('screens','DELETE',{token:'member',body:{id,screen},expected:403});
  const displayRoute=`display?board=${id}&screen=${screen}`;
+ const listRoute='screens?board='+id;
+ const ownerList=await(await call(listRoute,'GET',{token:'owner'})).json();
+ const editorList=await(await call(listRoute,'GET',{token:'member'})).json();
+ const sharedToken=ownerList.find(s=>s.id===screen).displayToken;
+ eq(sharedToken,editorList.find(s=>s.id===screen).displayToken);
+ eq(sharedToken!==screenToken,true);
+ await call(listRoute,'GET',{token:'stranger',expected:403});
+ await call(listRoute,'GET',{token:sharedToken,expected:401});
+ const shared=await(await call(displayRoute,'GET',{token:sharedToken})).json();
+ eq(shared.screen.id,screen);
+ eq(shared.screen.displayToken,undefined);
  const shown=await(await call(displayRoute,'GET',{token:screenToken})).json();eq(shown.content.posters.map(p=>p.id),['fab']);eq(!!shown.screen.lastSeen,true);eq(shown.screen.token_hash,undefined);
  await call(`display?board=another&screen=${screen}`,'GET',{token:screenToken,expected:404});
  await call('board','PUT',{token:screenToken,body:{id,revision:2,content},expected:401});
@@ -127,6 +138,7 @@ async function main(){
  await call('media?board='+id,'POST',{token:screenToken,form:image(),expected:401});
  for(const key of ['fab.png','fashion.png','logo.png'])files.set(`${id}/${key}`,new Blob(['image'],{type:'image/png'}));
  await call(`media?board=${id}&screen=${screen}&image=fab.png`,'GET',{token:screenToken});
+ await call(`media?board=${id}&screen=${screen}&image=fab.png`,'GET',{token:sharedToken});
  await call(`media?board=${id}&screen=${screen}&image=logo.png`,'GET',{token:screenToken});
  await call(`media?board=${id}&screen=${screen}&image=fashion.png`,'GET',{token:screenToken,expected:403});
  files.set(id+'/screen-logo.png',new Blob(['screen-logo'],{type:'image/png'}));
@@ -137,6 +149,7 @@ async function main(){
  await call(`media?board=${id}&screen=${screen}&image=logo.png`,'GET',{token:screenToken,expected:403});
  await call('screens','PUT',{token:'member',body:{id,screen,name:'Disabled',settings,enabled:false}});
  await call(displayRoute,'GET',{token:screenToken,expected:403});
+ await call(displayRoute,'GET',{token:sharedToken,expected:403});
  await call('screens','PUT',{token:'member',body:{id,screen,name:'Enabled',settings,enabled:true}});
  const legacy=(await(await call('display','POST',{token:'owner',body:{id}})).json()).token;
  await call('display?board='+id,'GET',{token:legacy});
@@ -178,3 +191,4 @@ async function main(){
  console.log(`PASS: ${checks} Edge API assertions: verified identities, owner/editor authorization, invitations, CORS, revisions, scoped tokens/media, revocation and import IDs.`);
 }
 main().catch(error=>{console.error(error);process.exitCode=1});
+
