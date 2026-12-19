@@ -40,7 +40,7 @@ export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-
  }
  const configuredOwner=ownerEmail.trim().toLowerCase();
  const front=new URL(frontend),allowedOrigin=front.origin,base=frontend.replace(/\/$/,'');
- const headers={'Access-Control-Allow-Origin':allowedOrigin,'Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'GET,POST,PUT,DELETE,OPTIONS','Access-Control-Max-Age':'600','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Vary':'Origin'};
+ const headers={'Access-Control-Allow-Origin':allowedOrigin,'Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info,if-none-match','Access-Control-Expose-Headers':'ETag','Access-Control-Allow-Methods':'GET,POST,PUT,DELETE,OPTIONS','Access-Control-Max-Age':'600','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Vary':'Origin'};
  const json=(value:unknown,status=200)=>Response.json(value,{status,headers});
  let bucketReady=false;
  async function ensureMediaBucket(){
@@ -68,9 +68,9 @@ export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-
   if(inserted.error?.code==='23505'){board=checked<Board>(await admin.from('ll_boards').select('*').eq('owner_id',u.userId).single());return {board,user:u}}
   return {board:checked<Board>(inserted),user:u};
  }
- async function display(id:string,token:string,screenId:string|null){if(!/^[a-f0-9]{64}$/.test(token))throw new ApiError('FORBIDDEN',403);const board=await boardById(id),digest=await hash(token);if(!screenId){if(board.display_hash!==digest)throw new ApiError('FORBIDDEN',403);return {board,screen:null as Screen|null}}
+ async function display(id:string,token:string,screenId:string|null,heartbeat=true){if(!/^[a-f0-9]{64}$/.test(token))throw new ApiError('FORBIDDEN',403);const board=await boardById(id),digest=await hash(token);if(!screenId){if(board.display_hash!==digest)throw new ApiError('FORBIDDEN',403);return {board,screen:null as Screen|null}}
   const screen=checked<Screen|null>(await admin.from('ll_screens').select('*').eq('id',screenId).eq('board_id',id).maybeSingle());if(!screen||!screen.enabled||!await matchesScreenToken(screen,token,digest))throw new ApiError('FORBIDDEN',403);
-  if(!screen.last_seen||Date.now()-Date.parse(screen.last_seen)>=60000){screen.last_seen=new Date().toISOString();checked(await admin.from('ll_screens').update({last_seen:screen.last_seen}).eq('id',screen.id).eq('board_id',id))}
+  if(heartbeat&&(!screen.last_seen||Date.now()-Date.parse(screen.last_seen)>=120000)){screen.last_seen=new Date().toISOString();checked(await admin.from('ll_screens').update({last_seen:screen.last_seen}).eq('id',screen.id).eq('board_id',id))}
   return {board,screen};
  }
  return async(req:Request):Promise<Response>=>{
@@ -83,7 +83,18 @@ export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-
    if(route==='auth/config'&&req.method==='GET')return json({mode:'email'});
    if(route==='board'&&req.method==='GET'){const auth=id?await authorize(req,id):await ownBoard(req);return json({...snapshot(auth.board),owner:auth.user.owner,email:auth.user.email})}
    if(route==='board'&&req.method==='PUT'){const input=await jsonBody(req),{board}=await authorize(req,input.id);if(!Number.isSafeInteger(input.revision)||input.revision<1||input.revision>=2147483647)throw new ApiError('Invalid revision.');const content=validate(()=>pruneExpired(validateContent(input.content))),updated_at=new Date().toISOString();const rows=checked<Board[]>(await admin.from('ll_boards').update({content,updated_at,revision:input.revision+1}).eq('id',board.id).eq('revision',input.revision).select('*'));if(!rows.length)throw new ApiError('Someone else published changes. Reload the latest content before saving.',409);return json(snapshot(rows[0]))}
-   if(route==='display'&&req.method==='GET'){const {board,screen}=await display(id,bearer(req),screenId);return json(screen?{...snapshot(board),content:filterForScreen(board.content,screen.settings),screen:profile(screen)}:snapshot(board))}
+   if(route==='display'&&req.method==='GET'){
+    // Validate the token and screen on every poll, even when content is unchanged.
+    const {board,screen}=await display(id,bearer(req),screenId),baseSnapshot=snapshot(board);
+    const value=screen?{...baseSnapshot,content:filterForScreen(baseSnapshot.content,screen.settings),screen:profile(screen)}:baseSnapshot;
+    // lastSeen is an operational heartbeat, not a content change. Include the
+    // filtered content itself because automatic expiry and screen settings can
+    // change independently of the board's editorial revision.
+    const version=await hash(JSON.stringify([value.id,value.content,value.revision,value.updatedAt,screen&&{id:screen.id,name:screen.name,settings:screen.settings,enabled:screen.enabled}]));
+    const etag='"'+version+'"',responseHeaders={...headers,ETag:etag};
+    if(req.headers.get('if-none-match')===etag)return new Response(null,{status:304,headers:responseHeaders});
+    return Response.json(value,{headers:responseHeaders});
+   }
    if(route==='display'&&req.method==='POST'){const input=await jsonBody(req),{board,user:u}=await authorize(req,input.id);if(!u.owner)throw new ApiError('FORBIDDEN',403);const token=randomToken();checked(await admin.from('ll_boards').update({display_hash:await hash(token)}).eq('id',board.id));return json({token})}
    if(route==='screens'&&req.method==='GET'){
     await authorize(req,id);
@@ -102,7 +113,20 @@ export function createHandler(admin:any,frontend='https://garcy99.github.io/lab-
     const email=text(input.email,254).toLowerCase();if(!/^\S+@\S+\.\S+$/.test(email))throw new ApiError('Enter a valid email address.');const generated=await admin.auth.admin.generateLink({type:'magiclink',email});if(generated.error||!generated.data?.properties?.hashed_token)throw new ApiError('Unable to create this invitation.',503);checked(await admin.from('ll_members').upsert({id:crypto.randomUUID(),board_id:board.id,email},{onConflict:'board_id,email',ignoreDuplicates:true}));const invitation=base+'/?view=accept&board='+encodeURIComponent(board.id)+'#token_hash='+encodeURIComponent(generated.data.properties.hashed_token)+'&type=magiclink';return json({ok:true,invitation})
    }
    if(route==='media'&&req.method==='POST'){await authorize(req,id);const form=await new Response(await body(req,9*1024*1024),{headers:{'Content-Type':req.headers.get('content-type')||''}}).formData(),file=form.get('file');if(!(file instanceof File)||!['image/png','image/jpeg','image/webp'].includes(file.type))throw new ApiError('Choose a PNG, JPEG, or WebP image.');if(file.size>8*1024*1024)throw new ApiError('Images can be up to 8 MB.',413);const bytes=new Uint8Array(await file.arrayBuffer()),valid=file.type==='image/png'?bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71:file.type==='image/jpeg'?bytes[0]===255&&bytes[1]===216:bytes[0]===82&&bytes[1]===73&&bytes[2]===70&&bytes[3]===70&&bytes[8]===87&&bytes[9]===69&&bytes[10]===66&&bytes[11]===80;if(!valid)throw new ApiError('The image format does not match the file.');const image=crypto.randomUUID()+'.'+file.type.split('/')[1];await ensureMediaBucket();const uploaded=await admin.storage.from(BUCKET).upload(`${id}/${image}`,bytes,{contentType:file.type,upsert:false});if(uploaded.error)throw new ApiError('Unable to save this image.',503);return json({image})}
-   if(route==='media'&&req.method==='GET'){const image=url.searchParams.get('image')||'',token=bearer(req);if(screenId){const {board,screen}=await display(id,token,screenId);const content=filterForScreen(board.content,screen!.settings);if(content.appearance?.logo!==image&&!content.posters.some(p=>p.image===image))throw new ApiError('FORBIDDEN',403)}else if(/^[a-f0-9]{64}$/.test(token)){await display(id,token,null)}else await authorize(req,id);if(!IMAGE.test(image))throw new ApiError('NOT_FOUND',404);const downloaded=await admin.storage.from(BUCKET).download(`${id}/${image}`);if(downloaded.error||!downloaded.data)throw new ApiError('Image not found.',404);return new Response(downloaded.data,{headers:{...headers,'Content-Type':downloaded.data.type||'application/octet-stream'}})}
+   if(route==='media'&&req.method==='GET'){
+    const image=url.searchParams.get('image')||'',token=bearer(req);
+    if(!IMAGE.test(image))throw new ApiError('NOT_FOUND',404);
+    if(screenId||/^[a-f0-9]{64}$/.test(token)){
+     const {board,screen}=await display(id,token,screenId,false);
+     const content=screen?filterForScreen(board.content,screen.settings):board.content;
+     if(content.appearance?.logo!==image&&!content.posters.some(p=>p.image===image))throw new ApiError('FORBIDDEN',403);
+    }else await authorize(req,id);
+    const downloaded=await admin.storage.from(BUCKET).download(`${id}/${image}`);
+    if(downloaded.error||!downloaded.data)throw new ApiError('Image not found.',404);
+    // Keep authenticated responses private; the screen's explicit scoped cache
+    // (not a shared HTTP/CDN cache) retains artwork until access is revoked.
+    return new Response(downloaded.data,{headers:{...headers,'Content-Type':downloaded.data.type||'application/octet-stream'}});
+   }
    throw new ApiError('NOT_FOUND',404);
   }catch(e){if(e instanceof ApiError)return json({error:e.message},e.status);if(e instanceof Error&&/^(Invalid |Choose |Every |Each |Opening |Default |Backup |Enable )/.test(e.message))return json({error:e.message},400);console.error('LAB LIFE API request failed');return json({error:'Unable to process this request.'},500)}
  };

@@ -60,7 +60,10 @@ create or replace trigger ll_boards_remove_expired
 
 -- Expiry is monotonic and does not alter editors' content revision. Every write
 -- also prunes, so an editor can keep working without resurrecting expired items.
-select cron.schedule('lab-life-remove-expired','* * * * *', $job$
+-- The API and browser prune on read/render, and the trigger prunes every write.
+-- Persisting cleanup every five minutes instead of every minute avoids 80% of
+-- scheduled executions without delaying what the display shows.
+select cron.schedule('lab-life-remove-expired','*/5 * * * *', $job$
  update public.ll_boards b
  set content = lab_life_private.prune_expired(b.content, now())
  where b.content is distinct from lab_life_private.prune_expired(b.content, now());
