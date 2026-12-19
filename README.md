@@ -12,7 +12,7 @@ Aplicación: https://garcy99.github.io/lab-life/
 4. Abre su enlace completo en el PC de la pantalla y pulsa F11. No necesita cuenta y no puede editar.
 5. En **Team**, crea invitaciones por correo y comparte personalmente el enlace generado. No se envía correo automáticamente. Cada enlace de invitación es personal, caduca y se usa una vez.
 
-Los cambios de configuración de pantallas se guardan inmediatamente. Las pantallas consultan las novedades cada 10 segundos. Los enlaces de pantalla son privados: cualquier persona que tenga uno puede visualizar el contenido de esa pantalla. Se pueden pausar o eliminar desde el panel.
+Los cambios de configuración de pantallas se guardan inmediatamente. Las pantallas visibles consultan las novedades cada 30 segundos, y la API devuelve una respuesta sin cuerpo si el contenido sigue igual. Las pantallas ocultas consultan cada dos minutos; ante errores esperan progresivamente hasta cinco minutos. Los enlaces de pantalla son privados: cualquier persona que tenga uno puede visualizar el contenido de esa pantalla. Se pueden pausar o eliminar desde el panel, con efecto en la siguiente comprobación online.
 
 ## Arquitectura
 
@@ -59,6 +59,16 @@ No ejecutes SQL directamente sobre el esquema interno `storage`; los buckets se 
 Usa **Export backup** en el panel para guardar contenidos e imágenes. **Restore backup** carga un borrador: revisa y publica después. Los backups no contienen cuentas, permisos de editores ni perfiles/enlaces de pantalla; se gestionan por separado.
 
 El despliegue utiliza los planes gratuitos, sujetos a las condiciones y cuotas de GitHub y Supabase. No hay una garantía de gratuidad indefinida de terceros. No se activan automáticamente planes de pago desde esta aplicación. Revisa las cuotas y conserva copias externas.
+
+### Uso y diagnóstico de Supabase
+
+- Cada pantalla descarga exclusivamente las imágenes autorizadas que necesita. La caché privada del navegador conserva esas imágenes durante las rotaciones y también al recargar la página. Sustituir un cartel crea un identificador nuevo; la pantalla elimina los archivos que dejan de estar autorizados. Al detectar un enlace revocado, elimina todo su contenido e imágenes locales. Si el ordenador está offline, no puede conocer una revocación remota hasta reconectarse.
+- Las imágenes nuevas se ajustan a un máximo de 2560 píxeles en su lado más largo y se comprimen en WebP de alta calidad cuando resulta útil. No se agrandan imágenes pequeñas y se mantienen originales compactos. Las imágenes ya almacenadas no se modifican.
+- Dos pantallas visibles 24/7 durante 31 días realizan como máximo aproximadamente 178.560 comprobaciones programadas (frente a 535.680 con el intervalo anterior), más conexiones, acciones del panel, descargas iniciales y otras operaciones. El carrusel no requiere una consulta por rotación.
+- El almacenamiento privado permanece privado; no hay credenciales administrativas en el frontend. La caché tiene un límite de 96 MiB en memoria y 256 MiB en el disco del navegador por pantalla y credencial; el navegador puede borrar su almacenamiento bajo presión.
+- El trabajo de limpieza de Postgres se ejecuta cada cinco minutos; la expiración visible y la protección de escrituras siguen siendo inmediatas mediante el modelo local y el trigger.
+- Comprueba mensualmente **Organization → Usage** en https://supabase.com/dashboard. Para diagnosticar solicitudes de imágenes, abre **Logs → Storage Egress Requests** en el proyecto. El egress acumulado no se reduce retroactivamente al optimizar; hay que verificar que deje de crecer innecesariamente y medir el siguiente ciclo.
+- En el navegador de cada pantalla, los contadores mensuales locales (solicitudes de medios, bytes descargados, aciertos y bytes reutilizados) se guardan en localStorage con claves cuyo prefijo es `lab-life-media-usage-`. Son métricas orientativas de ese dispositivo, no sustituyen los datos oficiales de Supabase.
 
 El envío automático de emails no está configurado. El owner entrega las invitaciones manualmente; para recuperar la cuenta owner puede generarse un enlace desde la administración de Supabase.
 

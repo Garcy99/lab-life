@@ -1,10 +1,32 @@
 'use client';
 import {useEffect,useRef,useState,type CSSProperties} from 'react';
 import {authFetch} from './auth-client';
+import type {ScreenMediaCache} from '../media-cache';
 import AutoFitTitle from './auto-fit-title';
 import {DEFAULT_APPEARANCE,DEFAULT_SCREEN,LABS,activePosters,submissionDays,calendarClosure,closureKind,pruneExpired,due,instant,openingWindows,shiftDate,localParts,nextClosure,nextSubmission,labName,displayDate,submissionProgramme,screenProgrammes,splitSubmissions,type Content,type ScreenSettings,type Programme,type Submission,type Poster} from '../model';
 export function Brand(){return <div className="brand"><span className="brand-icon">L<span>↗</span></span><b>LAB LIFE</b><span className="brand-divider"/><span className="brand-campus">IE UNIVERSITY<br/>CREATIVE LABS</span></div>}
-export function PosterImage({board,image,token,screen,onReady,alt='Published campus poster'}:{board:string;image:string;token?:string;screen?:string;onReady?:()=>void;alt?:string}){const [url,setUrl]=useState('');useEffect(()=>{let disposed=false,object='';setUrl('');authFetch(`/api/media?board=${encodeURIComponent(board)}&image=${encodeURIComponent(image)}${screen?'&screen='+encodeURIComponent(screen):''}`,{headers:token?{Authorization:`Bearer ${token}`}:{}}).then(r=>{if(!r.ok)throw Error('Image unavailable');return r.blob()}).then(blob=>{object=URL.createObjectURL(blob);if(!disposed)setUrl(object);else URL.revokeObjectURL(object)}).catch(()=>{});return()=>{disposed=true;if(object)URL.revokeObjectURL(object)}},[board,image,token,screen]);return url?<img className="poster-image" src={url} alt={alt} onLoad={onReady}/>:<div className="image-loading">Poster image unavailable</div>}
+export function PosterImage({board,image,token,screen,media,onReady,alt='Published campus poster'}:{board:string;image:string;token?:string;screen?:string;media?:ScreenMediaCache;onReady?:()=>void;alt?:string}) {
+ const [url,setUrl]=useState('');
+ useEffect(()=>{
+  let disposed=false,object='',retry:ReturnType<typeof setTimeout>|undefined,failures=0;
+  const controller=new AbortController();
+  setUrl('');
+  const download=async(signal:AbortSignal)=>{
+   const response=await authFetch(`/api/media?board=${encodeURIComponent(board)}&image=${encodeURIComponent(image)}${screen?'&screen='+encodeURIComponent(screen):''}`,{headers:token?{Authorization:`Bearer ${token}`}:{},cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])});
+   if(!response.ok)throw Object.assign(Error('Image unavailable'),{status:response.status});
+   return response.blob();
+  };
+  const load=()=>{(media?media.get(image,download):download(controller.signal)).then(blob=>{
+   if(disposed)return;object=URL.createObjectURL(blob);setUrl(object);
+  }).catch((error:Error&{status?:number})=>{
+   if(disposed||[401,403,404].includes(error.status||0))return;
+   failures++;retry=setTimeout(load,Math.min(300000,30000*2**Math.min(failures,4)));
+  })};
+  load();
+  return()=>{disposed=true;controller.abort();clearTimeout(retry);if(object)URL.revokeObjectURL(object)};
+ },[board,image,token,screen,media]);
+ return url?<img className="poster-image" src={url} alt={alt} onLoad={onReady}/>:<div className="image-loading">Poster image unavailable</div>;
+}
 export function MiniCalendar({c,now,labs}:{c:Content;now:number;labs:ScreenSettings['labs']}){
  const today=localParts(new Date(now),c.timezone).date,[y,m]=today.split('-').map(Number),first=new Date(Date.UTC(y,m-1,1,12)),offset=(first.getUTCDay()+6)%7,start=new Date(+first-offset*86400000),length=Math.ceil((offset+new Date(Date.UTC(y,m,0)).getUTCDate())/7)*7;
  return <section className="mini-calendar"><div className="minor-heading"><span>THE MONTH AHEAD</span><b>{first.toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'})}</b></div><div className="calendar-week">{'MTWTFSS'.split('').map((x,i)=><span key={i}>{x}</span>)}</div><div className="calendar-grid">{Array.from({length},(_,i)=>{
@@ -32,34 +54,34 @@ function ClosurePanel({c,now,title}:{c:Content;now:number;title:string}){
  const date=(v:string)=>new Date(instant(v,c.timezone)).toLocaleDateString('en-GB',{timeZone:c.timezone,weekday:'short',day:'numeric',month:'short'}),time=(v:string)=>new Date(instant(v,c.timezone)).toLocaleTimeString('en-GB',{timeZone:c.timezone,hour:'2-digit',minute:'2-digit'});
  return <section className={'closure-card '+(kind?kind+'-closure-card':'no-closure-card')} aria-label="Announcements"><div className="minor-heading"><span>ANNOUNCEMENTS</span></div><h2>{closure?.title||'No planned closures'}</h2><span className="closure-status">{closure?((active?'CURRENTLY CLOSED · ':'')+(kind==='full'?'FULL CLOSURE':'PARTIAL CLOSURE')):'REGULAR OPENING HOURS'}</span>{closure?<><div className="closure-dates"><div><span>CLOSED FROM</span><strong>{date(closure.start)}</strong><b>{time(closure.start)}</b></div><div><span>UNTIL</span><strong>{date(closure.end)}</strong><b>{time(closure.end)}</b></div></div><p className="closure-labs">{closure.labs.map(labName).join(' + ')}</p></>:<p className="closure-labs">All spaces follow their regular schedule.</p>}</section>
 }
-export function PosterSlides({posters,index,id,token,screenId}:{posters:Poster[];index:number;id:string;token?:string;screenId?:string}){
+export function PosterSlides({posters,index,id,token,screenId,media}:{posters:Poster[];index:number;id:string;token?:string;screenId?:string;media?:ScreenMediaCache}){
  const requested=posters[index%Math.max(1,posters.length)],next=posters[(index+1)%Math.max(1,posters.length)];
  // Keep the same React key (and decoded blob URL) when a preloaded slide becomes
  // current, or the current slide becomes the outgoing slide.
  const key=(p:Poster|undefined)=>JSON.stringify([id,screenId||'',token||'',p?.id||'',p?.image||'']);
  const [ready,setReady]=useState<Set<string>>(()=>new Set()),[shown,setShown]=useState<{current:Poster|undefined;previous:Poster|undefined}>(()=>({current:requested,previous:undefined}));
  const requestedKey=key(requested),currentKey=key(shown.current),previousKey=shown.previous?key(shown.previous):'';
- const layers=[...new Map([shown.previous,shown.current,requested,next].filter((p):p is Poster=>!!p).map(p=>[key(p),p])).values()];
+ const layers=[...new Map([shown.previous,shown.current,requested,next].filter(p=>!p||posters.some(item=>item.id===p.id)).filter((p):p is Poster=>!!p).map(p=>[key(p),p])).values()];
  const mountedKeys=layers.map(key).sort().join('|');
  useEffect(()=>{const valid=new Set(layers.map(key));setReady(old=>{const kept=new Set([...old].filter(k=>valid.has(k)));return kept.size===old.size?old:kept})},[mountedKeys]);
  useEffect(()=>{if(requested?.image&&!ready.has(requestedKey))return;setShown(old=>key(old.current)===requestedKey?(old.current===requested?old:{...old,current:requested}):{current:requested,previous:old.current})},[requested,requestedKey,ready]);
  useEffect(()=>{if(!shown.previous)return;const t=setTimeout(()=>setShown(old=>({...old,previous:undefined})),900);return()=>clearTimeout(t)},[currentKey,previousKey]);
- return <>{layers.map(p=>{const k=key(p),current=k===currentKey,old=k===previousKey;return <div key={k} data-poster-id={p.id} className={'poster-slide '+(current?(shown.previous?'fade-slide':'current-slide'):old?'previous-slide':'preload-slide')} aria-hidden={!current||undefined}>{p.image?<PosterImage board={id} image={p.image} token={token} screen={screenId} onReady={()=>setReady(old=>old.has(k)?old:new Set([...old,k]))}/>:<><span className="poster-kicker">{p.subtitle||'WELCOME TO YOUR CREATIVE LABS'}</span><h1>{p.title||'Ideas happen\nhere.'}</h1><div className="poster-symbol" aria-hidden="true">↗</div><p className="poster-body">{p.body||'A place to think, experiment and create.'}</p></>}<div className="poster-footer">{!p.image&&<span>CREATIVE LABS / IE UNIVERSITY</span>}<div className="poster-progress">{posters.map(x=><i key={x.id} className={x.id===p.id?'selected':''}/>)}</div></div></div>})}{!layers.length&&<div className="poster-slide"><span className="poster-kicker">WELCOME TO YOUR CREATIVE LABS</span><h1>Ideas happen<br/>here.</h1><p className="poster-body">A place to think, experiment and create.</p></div>}</>;
+ return <>{layers.map(p=>{const k=key(p),current=k===currentKey,old=k===previousKey;return <div key={k} data-poster-id={p.id} className={'poster-slide '+(current?(shown.previous?'fade-slide':'current-slide'):old?'previous-slide':'preload-slide')} aria-hidden={!current||undefined}>{p.image?<PosterImage board={id} image={p.image} token={token} screen={screenId} media={media} onReady={()=>setReady(old=>old.has(k)?old:new Set([...old,k]))}/>:<><span className="poster-kicker">{p.subtitle||'WELCOME TO YOUR CREATIVE LABS'}</span><h1>{p.title||'Ideas happen\nhere.'}</h1><div className="poster-symbol" aria-hidden="true">↗</div><p className="poster-body">{p.body||'A place to think, experiment and create.'}</p></>}<div className="poster-footer">{!p.image&&<span>CREATIVE LABS / IE UNIVERSITY</span>}<div className="poster-progress">{posters.map(x=><i key={x.id} className={x.id===p.id?'selected':''}/>)}</div></div></div>})}{!layers.length&&<div className="poster-slide"><span className="poster-kicker">WELCOME TO YOUR CREATIVE LABS</span><h1>Ideas happen<br/>here.</h1><p className="poster-body">A place to think, experiment and create.</p></div>}</>;
 }
 
-export default function Board({content:source,id,token,connection='LIVE',updatedAt,screenSettings,screenId}:{content:Content;id:string;token?:string;connection?:string;updatedAt?:string;screenSettings?:ScreenSettings;screenId?:string}){
+export default function Board({content:source,id,token,connection='LIVE',updatedAt,screenSettings,screenId,media}:{content:Content;id:string;token?:string;connection?:string;updatedAt?:string;screenSettings?:ScreenSettings;screenId?:string;media?:ScreenMediaCache}){
  const [now,setNow]=useState(Date.now()),[posterIndex,setPosterIndex]=useState(0);
  const c=pruneExpired(source,now),settings={...DEFAULT_SCREEN,rotation:c.rotation,...screenSettings},appearance={...DEFAULT_APPEARANCE,...c.appearance,...(settings.logo?{logo:settings.logo}:{})},title=settings.labs.map(labName).join(' + '),programmes=screenProgrammes(settings),split=splitSubmissions(settings);
 
- useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t)},[]);useEffect(()=>{const t=setInterval(()=>setPosterIndex(i=>i+1),settings.rotation*1000);return()=>clearInterval(t)},[settings.rotation]);
+ useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t)},[]);useEffect(()=>{if(settings.layout==='information')return;const t=setInterval(()=>setPosterIndex(i=>i+1),settings.rotation*1000);return()=>clearInterval(t)},[settings.rotation,settings.layout]);
  const today=localParts(new Date(now),c.timezone).date,posters=activePosters(c,now),p=posters[posterIndex%Math.max(1,posters.length)],columns=split?programmes.length:1;
  const rows=[settings.showLabStatus?'minmax(0,'+(settings.labs.length===1?1.05:settings.labs.length===2?1.35:1.8)+'fr)':'0px',settings.showSubmissions?'minmax(0,1.45fr)':'0px',settings.showCalendar||settings.showClosures?'minmax(0,1.7fr)':'0px'].join(' ');
  return <div className={'display-board fitted-display porcelain-display layout-'+settings.layout+' text-'+settings.textScale+' font-'+appearance.font+' tone-'+appearance.posterTone} data-labs={settings.labs.length} style={{'--button-radius':appearance.buttonRadius+'px','--closure-color':'#FF4245','--partial-closure-color':'#FFC18A','--today-color':'#141414','--closed-day-color':'#EEEEEE'} as CSSProperties}>
- <header className="display-header">{appearance.logo&&<div className="display-brand"><div className="campus-logo"><PosterImage board={id} image={appearance.logo} token={token} screen={screenId} alt="Screen logo"/></div></div>}<div className="display-date"><b>{new Date(now).toLocaleDateString('en-GB',{timeZone:c.timezone,weekday:'long',day:'numeric',month:'long'})}<span className="display-clock">{new Date(now).toLocaleTimeString('en-GB',{timeZone:c.timezone,hour:'2-digit',minute:'2-digit',second:'2-digit'})}</span></b></div></header>
+ <header className="display-header">{appearance.logo&&<div className="display-brand"><div className="campus-logo"><PosterImage board={id} image={appearance.logo} token={token} screen={screenId} media={media} alt="Screen logo"/></div></div>}<div className="display-date"><b>{new Date(now).toLocaleDateString('en-GB',{timeZone:c.timezone,weekday:'long',day:'numeric',month:'long'})}<span className="display-clock">{new Date(now).toLocaleTimeString('en-GB',{timeZone:c.timezone,hour:'2-digit',minute:'2-digit',second:'2-digit'})}</span></b></div></header>
  <div className="display-main"><div className="information" data-submissions={settings.showSubmissions} style={{gridTemplateRows:rows}}>
  <section className="lab-strip" aria-label="Opening hours" style={settings.showLabStatus?undefined:{display:'none'}}>{[today,shiftDate(today,1)].map((date,i)=><article className={'opening-widget '+(i?'tomorrow-hours':'today-hours')} key={date}><div className="opening-heading"><span>{i?'TOMORROW':'TODAY'}</span><time dateTime={date}>{displayDate(date)}</time></div><div className="opening-labs">{settings.labs.map(l=>{const windows=openingWindows(l,c,date);return <div className="opening-lab" key={l}><h3>{labName(l)}</h3><div data-ranges={windows.length}>{windows.length?windows.map(w=><span className="hours-range" key={w.open}>{w.open}–{w.close}</span>):<span className="hours-range">Closed</span>}</div></div>})}</div></article>)}</section>
  <div className="countdowns submission-row" data-panels={columns} style={{display:settings.showSubmissions?undefined:'none','--submission-columns':columns} as CSSProperties}>{split?programmes.map(programme=><SubmissionPanel key={programme} programme={programme} items={c.submissions.filter(s=>!submissionProgramme(s)||submissionProgramme(s)===programme)} c={c} now={now}/>):<SubmissionPanel items={c.submissions} c={c} now={now}/>}</div>{settings.showSubmissions&&<NextSubmissions c={c} now={now}/>}
  <div className={'lower-row '+(!settings.showCalendar||!settings.showClosures?'single-lower':'')} style={settings.showCalendar||settings.showClosures?undefined:{display:'none'}}>{settings.showCalendar&&<MiniCalendar c={c} now={now} labs={settings.labs}/>}{settings.showClosures&&<ClosurePanel c={c} now={now} title={title}/>}</div>
- </div><section className={'poster-panel '+(p?.image?'has-image':'')} aria-label="Campus announcements"><PosterSlides posters={posters} index={posterIndex} id={id} token={token} screenId={screenId}/></section></div>
+ </div><section className={'poster-panel '+(p?.image?'has-image':'')} aria-label="Campus announcements">{settings.layout!=='information'&&<PosterSlides posters={posters} index={posterIndex} id={id} token={token} screenId={screenId} media={media}/>}</section></div>
  <footer className="display-footer"><span className="connection"><i/>{connection==='LIVE'?'Connected':connection} · {c.timezone}</span></footer></div>;
 }
